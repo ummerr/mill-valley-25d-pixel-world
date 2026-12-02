@@ -12,7 +12,7 @@ A self-contained **Octopath Traveler–inspired HD-2D WebGL2** interactive 3D di
   - Dual-scrolling reflective shimmering water shader for Old Mill Creek / Arroyo Corte Madera
   - Volumetric diagonal redwood sunbeams (god rays) and twinkling twilight fireflies
   - Half-res selective HDR bloom + **tilt-shift depth-of-field bokeh** + ACES filmic tone mapping
-- **10 Photo-Accurate 3D Landmarks** (with embedded real reference photographs in the in-game Field Guide):
+- **11 Photo-Accurate 3D Landmarks** (with embedded real reference photographs in the in-game Field Guide):
   1. **The Depot Café & Bookstore** (`87 Throckmorton Ave`)
   2. **Lytton Square & 1929 Firemen's Clock** (`Throckmorton & Miller Ave`)
   3. **Mill Valley City Hall & Fire Station** (`26 Corte Madera Ave`)
@@ -23,6 +23,7 @@ A self-contained **Octopath Traveler–inspired HD-2D WebGL2** interactive 3D di
   8. **The Dipsea Stairs & Mt. Tam Overlook** (`Cascade Dr & Marion Ave`)
   9. **Mill Valley Public Library** (`375 Throckmorton Ave`)
   10. **Mill Valley Lumber Yard** (`129 Miller Ave`)
+  11. **Mill Valley Golf Course & 1919 Clubhouse** (`280 Buena Vista Ave` — Warner Canyon striped fairways, Porch 1919 veranda, parked golf cart, Warner Creek footbridge, twin bunkers & playable 3D Hole #2 Par-3 golf!)
 
 ## Controls
 
