@@ -696,6 +696,8 @@ uniform sampler2D uShadowMap;
 uniform int uUseTex;
 uniform int uUseEmissive;
 uniform int uIsSprite;
+uniform int uOccludeCutout;
+uniform vec3 uPlayerPos;
 
 uniform vec3 uCamPos;
 uniform vec3 uSunDir;
@@ -713,6 +715,18 @@ uniform vec4 uLightPosRad[20];  // xyz = pos, w = radius
 uniform vec4 uLightColInt[20];  // rgb = color, w = intensity
 
 out vec4 fragColor;
+
+float bayer4(vec2 fragCoord) {
+  ivec2 p = ivec2(floor(fragCoord * 0.5)) & 3;
+  int idx = p.y * 4 + p.x;
+  const float m[16] = float[16](
+     0.0,  8.0,  2.0, 10.0,
+    12.0,  4.0, 14.0,  6.0,
+     3.0, 11.0,  1.0,  9.0,
+    15.0,  7.0, 13.0,  5.0
+  );
+  return (m[idx] + 0.5) / 16.0;
+}
 
 float calcShadow(vec4 lp, vec3 N, vec3 L) {
   vec3 p = lp.xyz / lp.w * 0.5 + 0.5;
@@ -732,6 +746,24 @@ float calcShadow(vec4 lp, vec3 N, vec3 L) {
 void main() {
   vec4 base = uUseTex == 1 ? texture(uTex, vUv) : vec4(1.0);
   if (uIsSprite == 1 && base.a < 0.35) discard;
+  // Never let foreground redwoods obfuscate the player: crisp Bayer-dithered sightline window!
+  if (uOccludeCutout == 1) {
+    vec3 camToP = uPlayerPos - uCamPos;
+    float pDist = length(camToP);
+    vec3 rayDir = camToP / max(pDist, 0.001);
+    vec3 camToF = vWorldPos - uCamPos;
+    float proj = dot(camToF, rayDir);
+    if (proj > 0.0 && proj < pDist + 0.25) {
+      vec3 closestPt = uCamPos + rayDir * proj;
+      vec3 diff = vWorldPos - closestPt;
+      diff.y *= 0.80;
+      float perpDist = length(diff);
+      float depthFade = smoothstep(pDist + 0.25, pDist - 0.55, proj);
+      float radialVis = smoothstep(2.15, 3.85, perpDist);
+      float keepAlpha = mix(1.0, radialVis, depthFade);
+      if (keepAlpha < 0.99 && bayer4(gl_FragCoord.xy) >= keepAlpha) discard;
+    }
+  }
   // Proper sRGB -> Linear decode so textures render with rich, deep Octopath Traveler saturation!
   vec3 albedo = pow(max(base.rgb * vCol.rgb, vec3(0.0001)), vec3(2.2));
 
@@ -3188,6 +3220,7 @@ function buildSpriteBatch(camRight, camFwd) {
     const gy = getTerrainHeight(t.x, t.z) - 0.1;
     pushSprite(t.x, gy, t.z, t.sp, 5.8 * t.s, 9.6 * t.s, false, [1,1,1], 1.15);
   }
+  const treeCount = count;
   // Outdoor Props (Umbrellas, Planters, Clock, Lamps, Wisteria, Ferns, Poppies)
   for (const p of PROPS) {
     const gy = getTerrainHeight(p.x, p.z) + (p.yOff || 0) - 0.04;
@@ -3217,7 +3250,7 @@ function buildSpriteBatch(camRight, camFwd) {
 
   gl.bindBuffer(gl.ARRAY_BUFFER, spriteVBO);
   gl.bufferSubData(gl.ARRAY_BUFFER, 0, spriteVerts.subarray(0, count * 72));
-  return count;
+  return { total: count, trees: treeCount };
 }
 
 function buildFXBatch(camRight, atm) {
@@ -3293,6 +3326,8 @@ function setWorldUniforms(prog, camPos, atm, activeLights) {
   gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uLightVP'), false, matLightVP);
   gl.uniform1f(gl.getUniformLocation(prog, 'uTime'), state.time);
   gl.uniform3fv(gl.getUniformLocation(prog, 'uCamPos'), camPos);
+  gl.uniform3f(gl.getUniformLocation(prog, 'uPlayerPos'), player.x, player.y + 1.05, player.z);
+  gl.uniform1i(gl.getUniformLocation(prog, 'uOccludeCutout'), 0);
   gl.uniform3fv(gl.getUniformLocation(prog, 'uSunDir'), atm.sunDir);
   gl.uniform3fv(gl.getUniformLocation(prog, 'uSunCol'), atm.sunCol);
   gl.uniform3fv(gl.getUniformLocation(prog, 'uSkyCol'), atm.skyCol);
@@ -3348,7 +3383,7 @@ function renderFrame() {
   activeLights.sort((a, b) => a.d - b.d);
 
   // Batch upright HD-2D sprites & FX
-  const spriteCount = buildSpriteBatch(camRight, camFwd);
+  const spriteBatch = buildSpriteBatch(camRight, camFwd);
   const fxCount = buildFXBatch(camRight, atm);
 
   // Shadow Light Matrix centered smoothly on camera focus!
@@ -3379,7 +3414,7 @@ function renderFrame() {
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, spriteTex);
   gl.uniform1i(gl.getUniformLocation(shadowProg, 'uTex'), 0);
   gl.bindVertexArray(spriteVAO);
-  gl.drawArrays(gl.TRIANGLES, 0, spriteCount * 6);
+  gl.drawArrays(gl.TRIANGLES, 0, spriteBatch.total * 6);
 
   // =========================================================================
   // PASS 2: MAIN HDR HD-2D SCENE PASS
@@ -3429,13 +3464,18 @@ function renderFrame() {
   gl.bindVertexArray(archMesh.vao);
   gl.drawArrays(gl.TRIANGLES, 0, archMesh.count);
 
-  // 2C. Upright HD-2D Pixel Art Sprites (Characters, Swaying Coast Redwoods, Props, Lamps!)
+  // 2C. Upright HD-2D Pixel Art Sprites (Swaying Coast Redwoods with Sightline Cutout + Characters/Props!)
   gl.uniform1i(gl.getUniformLocation(worldProg, 'uIsSprite'), 1);
   gl.uniform1i(gl.getUniformLocation(worldProg, 'uSway'), 1);
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, spriteTex);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, spriteEmisTex);
   gl.bindVertexArray(spriteVAO);
-  gl.drawArrays(gl.TRIANGLES, 0, spriteCount * 6);
+  // Draw Coast Redwoods with camera-to-player occlusion cutout so trees never block the character!
+  gl.uniform1i(gl.getUniformLocation(worldProg, 'uOccludeCutout'), 1);
+  gl.drawArrays(gl.TRIANGLES, 0, spriteBatch.trees * 6);
+  // Draw Props, Locals, Balls, Birds & Player completely intact!
+  gl.uniform1i(gl.getUniformLocation(worldProg, 'uOccludeCutout'), 0);
+  gl.drawArrays(gl.TRIANGLES, spriteBatch.trees * 6, (spriteBatch.total - spriteBatch.trees) * 6);
 
   // 2D. Reflective Shimmering Old Mill Creek Water!
   gl.enable(gl.BLEND);
@@ -3696,6 +3736,11 @@ window.__MV = {
   teleport(id, yaw = 0, zoom = 23.5) {
     const l = LANDMARKS.find(x => x.id === id); if (!l) return;
     player.x = l.interactX; player.z = l.interactZ; player.y = getWalkHeight(player.x, player.z);
+    state.camX = player.x; state.camY = player.y + 0.8; state.camZ = player.z;
+    state.camYaw = yaw; state.camZoom = zoom;
+  },
+  setPos(x, z, yaw = 0, zoom = 23.5) {
+    player.x = x; player.z = z; player.y = getWalkHeight(x, z);
     state.camX = player.x; state.camY = player.y + 0.8; state.camZ = player.z;
     state.camYaw = yaw; state.camZoom = zoom;
   },
